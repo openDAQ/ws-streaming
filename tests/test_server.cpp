@@ -161,3 +161,37 @@ TEST(Server, AnswersARequestWhoseParamsAreNotAnObject)
     server_connection->close();
     ioc.run_for(std::chrono::milliseconds(100));
 }
+
+// A POST whose params nest deeper than the limit is rejected before anything copies it recursively
+TEST(Server, RejectsAPostNestedTooDeeply)
+{
+    boost::asio::io_context ioc{1};
+    const auto port = free_port();
+    wss::server server{ioc.get_executor()};
+    server.add_listener(port);
+    server.run();
+
+    tcp::socket socket{ioc};
+    socket.connect({boost::asio::ip::make_address("127.0.0.1"), port});
+    const std::string body = R"({"method":"x","params":)" + std::string(100000, '[') + std::string(100000, ']') + "}";
+    boost::asio::write(socket, boost::asio::buffer(
+        "POST / HTTP/1.1\r\n"
+        "Host: 127.0.0.1\r\n"
+        "Content-Type: application/json\r\n"
+        "Content-Length: " + std::to_string(body.size()) + "\r\n\r\n" + body));
+
+    std::string response;
+    char buffer[512];
+    socket.async_read_some(boost::asio::buffer(buffer),
+        [&](const boost::system::error_code& ec, std::size_t size)
+        {
+            if (!ec)
+                response.assign(buffer, size);
+        });
+    ASSERT_NO_THROW(run_until(ioc, [&] { return !response.empty(); }));
+    EXPECT_EQ(response.rfind("HTTP/1.1 400", 0), 0u) << response;
+
+    socket.close();
+    server.close();
+    ioc.run_for(std::chrono::milliseconds(100));
+}
