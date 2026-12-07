@@ -616,7 +616,7 @@ void wss::connection::handle_command_interface_request(const nlohmann::json& par
     nlohmann::json response_params
     {
         { "jsonrpc", "2.0" },
-        { "id", params.value<nlohmann::json>("id", nullptr) }
+        { "id", params.is_object() ? params.value<nlohmann::json>("id", nullptr) : nlohmann::json() }
     };
 
     if (!error.is_null())

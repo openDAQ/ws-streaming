@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <thread>
 
@@ -19,6 +20,7 @@
 #include <ws-streaming/metadata_builder.hpp>
 #include <ws-streaming/remote_signal.hpp>
 #include <ws-streaming/server.hpp>
+#include <ws-streaming/detail/peer.hpp>
 
 using boost::asio::ip::tcp;
 
@@ -128,5 +130,34 @@ TEST(Server, AnswersAPostWhoseBodyIsNotUtf8)
 
     socket.close();
     server.close();
+    ioc.run_for(std::chrono::milliseconds(100));
+}
+
+// A command interface request whose params are not an object gets an error response
+TEST(Server, AnswersARequestWhoseParamsAreNotAnObject)
+{
+    boost::asio::io_context ioc{1};
+    tcp::acceptor acceptor{ioc, {boost::asio::ip::make_address("127.0.0.1"), 0}};
+    tcp::socket client_socket{ioc};
+    tcp::socket server_socket{ioc};
+    client_socket.connect(acceptor.local_endpoint());
+    acceptor.accept(server_socket);
+
+    const auto server_connection = std::make_shared<wss::connection>(std::move(server_socket), false, "server");
+    const auto client = std::make_shared<wss::detail::peer>(std::move(client_socket), true);
+    nlohmann::json response;
+    client->on_metadata_received.connect([&](unsigned, const std::string& method, const nlohmann::json& params)
+    {
+        if (method == "response")
+            response = params;
+    });
+    server_connection->run();
+    client->run();
+
+    client->send_metadata(0, "request", "x");
+    ASSERT_NO_THROW(run_until(ioc, [&] { return !response.is_null(); }));
+    EXPECT_TRUE(response.contains("error")) << response;
+
+    server_connection->close();
     ioc.run_for(std::chrono::milliseconds(100));
 }
