@@ -96,3 +96,37 @@ TEST(Server, AnnouncesASignalPastAClientWhoseWriteFails)
     server.close();
     ioc.run_for(std::chrono::milliseconds(100));
 }
+
+// The parser's error message quotes the body, so a body that is neither JSON nor UTF-8 must still get its error response
+TEST(Server, AnswersAPostWhoseBodyIsNotUtf8)
+{
+    boost::asio::io_context ioc{1};
+    const auto port = free_port();
+    wss::server server{ioc.get_executor()};
+    server.add_listener(port);
+    server.run();
+
+    tcp::socket socket{ioc};
+    socket.connect({boost::asio::ip::make_address("127.0.0.1"), port});
+    const std::string body{"\xac\xed\x00\x05", 4};
+    boost::asio::write(socket, boost::asio::buffer(
+        "POST / HTTP/1.1\r\n"
+        "Host: 127.0.0.1\r\n"
+        "Content-Type: application/json\r\n"
+        "Content-Length: 4\r\n\r\n" + body));
+
+    std::string response;
+    char buffer[512];
+    socket.async_read_some(boost::asio::buffer(buffer),
+        [&](const boost::system::error_code& ec, std::size_t size)
+        {
+            if (!ec)
+                response.assign(buffer, size);
+        });
+    ASSERT_NO_THROW(run_until(ioc, [&] { return !response.empty(); }));
+    EXPECT_EQ(response.rfind("HTTP/1.1 500", 0), 0u) << response;
+
+    socket.close();
+    server.close();
+    ioc.run_for(std::chrono::milliseconds(100));
+}

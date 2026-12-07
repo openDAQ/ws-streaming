@@ -470,7 +470,8 @@ namespace wss::detail
                     else
                     {
                         res.set(boost::beast::http::field::content_type, "application/json");
-                        res.body() = response_json.dump();
+                        // Error messages may quote a request body that is not UTF-8, which dump() would otherwise throw on
+                        res.body() = response_json.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
                     }
                 }
 
