@@ -5,10 +5,12 @@
 #include <optional>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include <boost/asio/buffer.hpp>
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/ip/tcp.hpp>
+#include <boost/asio/read.hpp>
 #include <boost/asio/read_until.hpp>
 #include <boost/asio/streambuf.hpp>
 #include <boost/asio/write.hpp>
@@ -76,4 +78,56 @@ TEST(Client, ReportsAConnectionResetRightAfterTheUpgrade)
         ASSERT_TRUE(disconnected.has_value()) << "the connection never reported the reset";
         EXPECT_TRUE(*disconnected);
     }
+}
+
+// Answers the upgrade of one client, sends it @p frames, and returns the first @p count bytes that the client then sends
+static std::vector<unsigned char> first_bytes_from_client(const std::string& frames, std::size_t count, std::chrono::seconds timeout)
+{
+    boost::asio::io_context server_ioc;
+    tcp::acceptor acceptor{server_ioc, {boost::asio::ip::make_address("127.0.0.1"), 0}};
+    std::promise<std::vector<unsigned char>> sent;
+
+    std::thread server{[&]
+    {
+        tcp::socket socket{server_ioc};
+        acceptor.accept(socket);
+        boost::asio::streambuf request;
+        boost::asio::read_until(socket, request, "\r\n\r\n");
+        boost::asio::write(socket, boost::asio::buffer(
+            "HTTP/1.1 101 Switching Protocols\r\n"
+            "Upgrade: websocket\r\n"
+            "Connection: Upgrade\r\n\r\n" + frames));
+
+        std::vector<unsigned char> bytes(count);
+        boost::system::error_code ec;
+        bytes.resize(boost::asio::read(socket, boost::asio::buffer(bytes), ec));
+        sent.set_value(bytes);
+    }};
+
+    boost::asio::io_context ioc;
+    wss::client client{ioc.get_executor()};
+    wss::connection_ptr connection;
+    client.async_connect(
+        "ws://127.0.0.1:" + std::to_string(acceptor.local_endpoint().port()) + "/",
+        [&](const boost::system::error_code&, wss::connection_ptr c) { connection = c; });
+
+    auto received = sent.get_future();
+    const auto deadline = std::chrono::steady_clock::now() + timeout;
+    while (received.wait_for(std::chrono::milliseconds(1)) != std::future_status::ready && std::chrono::steady_clock::now() < deadline)
+        ioc.poll();
+
+    // closing ends the read of a server that still waits for bytes
+    if (connection)
+        connection->close();
+    ioc.run_for(std::chrono::seconds(1));
+    server.join();
+    return received.get();
+}
+
+// A client masks every frame that it sends: a device closes the connection on an unmasked one (CT3, digiBOX)
+TEST(Client, MasksThePongThatAnswersAPing)
+{
+    // the server pings with the payload "hi"; the masking key is zero, so the pong carries the payload as it is
+    const auto pong = first_bytes_from_client("\x89\x02hi", 8, std::chrono::seconds(5));
+    EXPECT_EQ(pong, (std::vector<unsigned char>{0x8A, 0x82, 0, 0, 0, 0, 'h', 'i'}));
 }

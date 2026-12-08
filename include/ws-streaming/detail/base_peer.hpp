@@ -159,12 +159,14 @@ namespace wss::detail
             /**
              * Constructs the shared state of a peer.
              *
+             * @param is_client True if the peer acts as a client, which masks the WebSocket frames
+             *     that it sends.
              * @param use_tcp_protocol True to use the direct TCP protocol instead of the
              *     WebSocket-based protocol.
              * @param rx_buffer_size The maximum size of the receive buffer. The buffer starts out
              *     small and grows on demand up to this size.
              */
-            base_peer(bool use_tcp_protocol, std::size_t rx_buffer_size);
+            base_peer(bool is_client, bool use_tcp_protocol, std::size_t rx_buffer_size);
 
             /**
              * The size the receive buffer is allocated at. It grows from here on demand, so this
@@ -228,6 +230,7 @@ namespace wss::detail
 
             void close(const boost::system::error_code& ec = {});
 
+            bool _is_client = false;
             bool _use_tcp_protocol = false;
             bool _is_closed = false;
 
