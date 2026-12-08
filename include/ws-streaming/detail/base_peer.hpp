@@ -234,5 +234,6 @@ namespace wss::detail
             std::vector<std::uint8_t> _rx_buffer;
             std::size_t _rx_buffer_bytes = 0;
             std::size_t _rx_buffer_max = 0;
+            std::vector<std::uint8_t> _packet_tail;     /**< The start of a packet that the last WebSocket message cut. */
     };
 }
