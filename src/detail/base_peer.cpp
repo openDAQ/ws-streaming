@@ -226,6 +226,16 @@ void wss::detail::base_peer::process_websocket_frame(
 
         case detail::websocket_protocol::opcodes::BINARY:
         {
+            // A packet may be cut at the end of a message: its bytes are kept and parsed with those of the next message.
+            std::vector<std::uint8_t> joined;
+            if (!_packet_tail.empty())
+            {
+                joined.swap(_packet_tail);
+                joined.insert(joined.end(), data, data + size);
+                data = joined.data();
+                size = joined.size();
+            }
+
             std::size_t offset = 0;
             std::size_t bytes_consumed = 0;
             do
@@ -233,6 +243,12 @@ void wss::detail::base_peer::process_websocket_frame(
                 bytes_consumed = process_packet(data + offset, size - offset);
                 offset += bytes_consumed;
             } while (bytes_consumed != 0);
+
+            // a packet that does not fit the receive buffer is not held either
+            if (size - offset > _rx_buffer_max)
+                ec = boost::asio::error::no_buffer_space;
+            else
+                _packet_tail.assign(data + offset, data + size);
             break;
         }
 
