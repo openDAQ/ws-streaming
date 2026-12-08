@@ -15,8 +15,9 @@
 #include <ws-streaming/detail/streaming_protocol.hpp>
 #include <ws-streaming/detail/websocket_protocol.hpp>
 
-wss::detail::base_peer::base_peer(bool use_tcp_protocol, std::size_t rx_buffer_size)
-    : _use_tcp_protocol(use_tcp_protocol)
+wss::detail::base_peer::base_peer(bool is_client, bool use_tcp_protocol, std::size_t rx_buffer_size)
+    : _is_client(is_client)
+    , _use_tcp_protocol(use_tcp_protocol)
     , _rx_buffer(std::min(INITIAL_RX_BUFFER_SIZE, rx_buffer_size))
     , _rx_buffer_max(rx_buffer_size)
 {
