@@ -131,3 +131,11 @@ TEST(Client, MasksThePongThatAnswersAPing)
     const auto pong = first_bytes_from_client("\x89\x02hi", 8, std::chrono::seconds(5));
     EXPECT_EQ(pong, (std::vector<unsigned char>{0x8A, 0x82, 0, 0, 0, 0, 'h', 'i'}));
 }
+
+// A proxy in front of a device closes a stream that stays silent (the HBK T100 after 60 s), so an idle client sends pings
+TEST(Client, SendsAPingWhileTheConnectionIsIdle)
+{
+    // the client sends nothing else to a peer that sends no greeting, so its first frame is the ping: masked, without a payload
+    const auto ping = first_bytes_from_client("", 2, std::chrono::seconds(30));
+    EXPECT_EQ(ping, (std::vector<unsigned char>{0x89, 0x80}));
+}
