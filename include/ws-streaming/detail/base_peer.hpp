@@ -69,6 +69,11 @@ namespace wss::detail
             void stop();
 
             /**
+             * Asynchronously sends a WebSocket ping. Does nothing on a direct TCP connection.
+             */
+            void send_ping();
+
+            /**
              * Asynchronously sends signal data to the remote peer.
              *
              * @param signo The signal number to which the data applies.

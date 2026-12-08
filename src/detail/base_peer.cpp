@@ -79,6 +79,12 @@ void wss::detail::base_peer::stop()
     socket().close(ec);
 }
 
+void wss::detail::base_peer::send_ping()
+{
+    if (!_use_tcp_protocol)
+        send_control_frame(detail::websocket_protocol::opcodes::PING, {}, 0, false);
+}
+
 void wss::detail::base_peer::process_buffer()
 {
     if (_use_tcp_protocol)

@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -96,7 +97,9 @@ void wss::connection::run()
 
     _peer->run();
 
-    if (!_is_client)
+    if (_is_client)
+        do_keep_alive();
+    else
         do_hello();
 }
 
@@ -127,7 +130,9 @@ void wss::connection::run(const void *data, std::size_t size)
 
     _peer->run(data, size);
 
-    if (!_is_client)
+    if (_is_client)
+        do_keep_alive();
+    else
         do_hello();
 }
 
@@ -242,6 +247,24 @@ void wss::connection::do_hello()
     _hello_sent = true;
 }
 
+void wss::connection::do_keep_alive()
+{
+    // A proxy in front of a device closes a stream that stays silent (after 60 s on the HBK T100); the pong keeps it open.
+    _keep_alive.expires_after(std::chrono::seconds(20));
+    _keep_alive.async_wait(
+        [self_weak = weak_from_this()](const boost::system::error_code& ec)
+        {
+            auto self = self_weak.lock();
+            // a wait that ended as the peer closed is not cancelled any more, and must not start the next one
+            if (ec || !self || !self->_on_peer_closed.connected())
+                return;
+
+            // the next wait starts first: a ping that fails closes the peer, which then cancels that wait
+            self->do_keep_alive();
+            self->_peer->send_ping();
+        });
+}
+
 void wss::connection::on_peer_data_received(
     unsigned signo,
     const std::uint8_t *data,
@@ -283,6 +306,7 @@ void wss::connection::on_peer_closed(
     _on_peer_data_received.disconnect();
     _on_peer_metadata_received.disconnect();
     _on_peer_closed.disconnect();
+    _keep_alive.cancel();
 
     clear_remote_signals(
         [this](remote_signal_ptr signal)
