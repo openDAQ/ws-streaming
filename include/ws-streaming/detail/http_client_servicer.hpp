@@ -29,6 +29,7 @@
 #include <nlohmann/json.hpp>
 
 #include <ws-streaming/detail/http_version.hpp>
+#include <ws-streaming/detail/json.hpp>
 #include <ws-streaming/detail/ssl_stream_traits.hpp>
 #include <ws-streaming/detail/websocket_protocol.hpp>
 
@@ -305,6 +306,12 @@ namespace wss::detail
                 {
                     nlohmann::json request_json;
 
+                    if (!detail::is_json_depth_within_limit(req.body().begin(), req.body().end(), nlohmann::json::input_format_t::json))
+                        return do_response(
+                            req,
+                            boost::beast::http::status::bad_request,
+                            { { "code", -32600 }, { "message", "Request is nested too deeply" } });
+
                     try
                     {
                         request_json = nlohmann::json::parse(req.body());
@@ -470,7 +477,8 @@ namespace wss::detail
                     else
                     {
                         res.set(boost::beast::http::field::content_type, "application/json");
-                        res.body() = response_json.dump();
+                        // Error messages may quote a request body that is not UTF-8, which dump() would otherwise throw on
+                        res.body() = response_json.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
                     }
                 }
 

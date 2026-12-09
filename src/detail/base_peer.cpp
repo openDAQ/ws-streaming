@@ -11,6 +11,7 @@
 #include <nlohmann/json.hpp>
 
 #include <ws-streaming/detail/base_peer.hpp>
+#include <ws-streaming/detail/json.hpp>
 #include <ws-streaming/detail/streaming_protocol.hpp>
 #include <ws-streaming/detail/websocket_protocol.hpp>
 
@@ -301,15 +302,17 @@ void wss::detail::base_peer::process_metadata_packet(
         switch (encoding)
         {
             case detail::streaming_protocol::metadata_encoding::JSON:
-                metadata = nlohmann::json::parse(
-                    data + sizeof(encoding),
-                    data + size);
+                if (detail::is_json_depth_within_limit(data + sizeof(encoding), data + size, nlohmann::json::input_format_t::json))
+                    metadata = nlohmann::json::parse(
+                        data + sizeof(encoding),
+                        data + size);
                 break;
 
             case detail::streaming_protocol::metadata_encoding::MSGPACK:
-                metadata = nlohmann::json::from_msgpack(
-                    data + sizeof(encoding),
-                    data + size);
+                if (detail::is_json_depth_within_limit(data + sizeof(encoding), data + size, nlohmann::json::input_format_t::msgpack))
+                    metadata = nlohmann::json::from_msgpack(
+                        data + sizeof(encoding),
+                        data + size);
                 break;
 
             default:

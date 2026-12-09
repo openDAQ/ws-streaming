@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <thread>
 
@@ -19,6 +20,7 @@
 #include <ws-streaming/metadata_builder.hpp>
 #include <ws-streaming/remote_signal.hpp>
 #include <ws-streaming/server.hpp>
+#include <ws-streaming/detail/peer.hpp>
 
 using boost::asio::ip::tcp;
 
@@ -93,6 +95,103 @@ TEST(Server, AnnouncesASignalPastAClientWhoseWriteFails)
 
     server.remove_local_signal(signal);
     client_connection->close();
+    server.close();
+    ioc.run_for(std::chrono::milliseconds(100));
+}
+
+// The parser's error message quotes the body, so a body that is neither JSON nor UTF-8 must still get its error response
+TEST(Server, AnswersAPostWhoseBodyIsNotUtf8)
+{
+    boost::asio::io_context ioc{1};
+    const auto port = free_port();
+    wss::server server{ioc.get_executor()};
+    server.add_listener(port);
+    server.run();
+
+    tcp::socket socket{ioc};
+    socket.connect({boost::asio::ip::make_address("127.0.0.1"), port});
+    const std::string body{"\xac\xed\x00\x05", 4};
+    boost::asio::write(socket, boost::asio::buffer(
+        "POST / HTTP/1.1\r\n"
+        "Host: 127.0.0.1\r\n"
+        "Content-Type: application/json\r\n"
+        "Content-Length: 4\r\n\r\n" + body));
+
+    std::string response;
+    char buffer[512];
+    socket.async_read_some(boost::asio::buffer(buffer),
+        [&](const boost::system::error_code& ec, std::size_t size)
+        {
+            if (!ec)
+                response.assign(buffer, size);
+        });
+    ASSERT_NO_THROW(run_until(ioc, [&] { return !response.empty(); }));
+    EXPECT_EQ(response.rfind("HTTP/1.1 500", 0), 0u) << response;
+
+    socket.close();
+    server.close();
+    ioc.run_for(std::chrono::milliseconds(100));
+}
+
+// A command interface request whose params are not an object gets an error response
+TEST(Server, AnswersARequestWhoseParamsAreNotAnObject)
+{
+    boost::asio::io_context ioc{1};
+    tcp::acceptor acceptor{ioc, {boost::asio::ip::make_address("127.0.0.1"), 0}};
+    tcp::socket client_socket{ioc};
+    tcp::socket server_socket{ioc};
+    client_socket.connect(acceptor.local_endpoint());
+    acceptor.accept(server_socket);
+
+    const auto server_connection = std::make_shared<wss::connection>(std::move(server_socket), false, "server");
+    const auto client = std::make_shared<wss::detail::peer>(std::move(client_socket), true);
+    nlohmann::json response;
+    client->on_metadata_received.connect([&](unsigned, const std::string& method, const nlohmann::json& params)
+    {
+        if (method == "response")
+            response = params;
+    });
+    server_connection->run();
+    client->run();
+
+    client->send_metadata(0, "request", "x");
+    ASSERT_NO_THROW(run_until(ioc, [&] { return !response.is_null(); }));
+    EXPECT_TRUE(response.contains("error")) << response;
+
+    server_connection->close();
+    ioc.run_for(std::chrono::milliseconds(100));
+}
+
+// A POST whose params nest deeper than the limit is rejected before anything copies it recursively
+TEST(Server, RejectsAPostNestedTooDeeply)
+{
+    boost::asio::io_context ioc{1};
+    const auto port = free_port();
+    wss::server server{ioc.get_executor()};
+    server.add_listener(port);
+    server.run();
+
+    tcp::socket socket{ioc};
+    socket.connect({boost::asio::ip::make_address("127.0.0.1"), port});
+    const std::string body = R"({"method":"x","params":)" + std::string(100000, '[') + std::string(100000, ']') + "}";
+    boost::asio::write(socket, boost::asio::buffer(
+        "POST / HTTP/1.1\r\n"
+        "Host: 127.0.0.1\r\n"
+        "Content-Type: application/json\r\n"
+        "Content-Length: " + std::to_string(body.size()) + "\r\n\r\n" + body));
+
+    std::string response;
+    char buffer[512];
+    socket.async_read_some(boost::asio::buffer(buffer),
+        [&](const boost::system::error_code& ec, std::size_t size)
+        {
+            if (!ec)
+                response.assign(buffer, size);
+        });
+    ASSERT_NO_THROW(run_until(ioc, [&] { return !response.empty(); }));
+    EXPECT_EQ(response.rfind("HTTP/1.1 400", 0), 0u) << response;
+
+    socket.close();
     server.close();
     ioc.run_for(std::chrono::milliseconds(100));
 }
