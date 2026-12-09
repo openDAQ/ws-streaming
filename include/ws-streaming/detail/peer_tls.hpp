@@ -164,7 +164,8 @@ namespace wss::detail
                     ws_header.data(),
                     opcode,
                     detail::websocket_protocol::flags::FIN,
-                    calculated_payload_size);
+                    calculated_payload_size,
+                    _is_client);
 
                 write(
                     boost::beast::buffers_cat(

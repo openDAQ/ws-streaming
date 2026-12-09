@@ -24,11 +24,11 @@ using namespace std::placeholders;
 
 wss::detail::peer_tls::peer_tls(
         ssl_stream&& stream,
-        bool /*is_client*/,
+        bool is_client,
         bool use_tcp_protocol,
         std::size_t rx_buffer_size,
         std::size_t tx_buffer_size)
-    : base_peer(use_tcp_protocol, rx_buffer_size)
+    : base_peer(is_client, use_tcp_protocol, rx_buffer_size)
     , _stream{std::move(stream)}
     , _tx_buffer_limit(tx_buffer_size)
 {

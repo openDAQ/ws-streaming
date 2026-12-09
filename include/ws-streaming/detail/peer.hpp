@@ -46,12 +46,6 @@ namespace wss::detail
      * The peer is then destroyed when the caller releases all shared-pointer references to it and
      * once all asynchronous completion handlers have been called.
      *
-     * @todo When acting as a client, outgoing WebSocket frames are not masked, in violation of
-     *     section 5.3 of RFC 6455. This will not be compatible with third-party servers that
-     *     enforce the masking requirement. Masking has a significant performance cost, in that it
-     *     makes zero-copy impossible. Ideally, we should mask by default, but also negotiate with
-     *     the server to disable masking if the server allows it.
-     *
      * @todo This class is coupled with boost::asio::tcp and cannot currently be used with other
      *     stream socket types such as UNIX domain sockets. It should either be templated or use a
      *     polymorphic socket adapter so it can work with any stream socket type.
@@ -69,7 +63,7 @@ namespace wss::detail
              *     should be connected to the remote peer.
              * @param is_client True if this object should act as a client. This determines
              *     whether transmitted WebSocket frames are masked according to section 5.3 of RFC
-             *     6455. The masking feature is not currently implemented.
+             *     6455.
              * @param use_tcp_protocol True to use the direct TCP protocol instead of the
              *     WebSocket-based protocol.
              * @param rx_buffer_size The maximum size of the receive buffer. The buffer starts out
@@ -218,7 +212,8 @@ namespace wss::detail
                     ws_header.data(),
                     opcode,
                     detail::websocket_protocol::flags::FIN,
-                    calculated_payload_size);
+                    calculated_payload_size,
+                    _is_client);
 
                 write(
                     boost::beast::buffers_cat(

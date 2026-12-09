@@ -15,8 +15,9 @@
 #include <ws-streaming/detail/streaming_protocol.hpp>
 #include <ws-streaming/detail/websocket_protocol.hpp>
 
-wss::detail::base_peer::base_peer(bool use_tcp_protocol, std::size_t rx_buffer_size)
-    : _use_tcp_protocol(use_tcp_protocol)
+wss::detail::base_peer::base_peer(bool is_client, bool use_tcp_protocol, std::size_t rx_buffer_size)
+    : _is_client(is_client)
+    , _use_tcp_protocol(use_tcp_protocol)
     , _rx_buffer(std::min(INITIAL_RX_BUFFER_SIZE, rx_buffer_size))
     , _rx_buffer_max(rx_buffer_size)
 {
@@ -76,6 +77,12 @@ void wss::detail::base_peer::stop()
 {
     boost::system::error_code ec;
     socket().close(ec);
+}
+
+void wss::detail::base_peer::send_ping()
+{
+    if (!_use_tcp_protocol)
+        send_control_frame(detail::websocket_protocol::opcodes::PING, {}, 0, false);
 }
 
 void wss::detail::base_peer::process_buffer()
@@ -226,6 +233,16 @@ void wss::detail::base_peer::process_websocket_frame(
 
         case detail::websocket_protocol::opcodes::BINARY:
         {
+            // A packet may be cut at the end of a message: its bytes are kept and parsed with those of the next message.
+            std::vector<std::uint8_t> joined;
+            if (!_packet_tail.empty())
+            {
+                joined.swap(_packet_tail);
+                joined.insert(joined.end(), data, data + size);
+                data = joined.data();
+                size = joined.size();
+            }
+
             std::size_t offset = 0;
             std::size_t bytes_consumed = 0;
             do
@@ -233,6 +250,12 @@ void wss::detail::base_peer::process_websocket_frame(
                 bytes_consumed = process_packet(data + offset, size - offset);
                 offset += bytes_consumed;
             } while (bytes_consumed != 0);
+
+            // a packet that does not fit the receive buffer is not held either
+            if (size - offset > _rx_buffer_max)
+                ec = boost::asio::error::no_buffer_space;
+            else
+                _packet_tail.assign(data + offset, data + size);
             break;
         }
 
