@@ -272,7 +272,8 @@ void wss::connection::on_peer_data_received(
 {
     auto *signal = detail::remote_signal_container::find_remote_signal(signo);
     if (signal)
-        signal->signal->handle_data(data, size);
+        // a peer of version 2 is this library, which sends a constant-rule value without the value index of the specification
+        signal->signal->handle_data(data, size, _api_version < detail::semver(2, 0, 0));
 }
 
 void wss::connection::on_peer_metadata_received(

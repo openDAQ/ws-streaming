@@ -28,7 +28,8 @@ namespace wss::detail
 
             void handle_data(
                 const void *data,
-                std::size_t size);
+                std::size_t size,
+                bool indexed_constants = true);
 
             void handle_metadata(
                 const std::string& method,
