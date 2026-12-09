@@ -2,9 +2,12 @@
 
 #include <chrono>
 #include <cstdint>
+#include <cstring>
 #include <memory>
 #include <string>
 #include <thread>
+#include <tuple>
+#include <vector>
 
 #include <boost/asio/buffer.hpp>
 #include <boost/asio/io_context.hpp>
@@ -95,6 +98,64 @@ TEST(Server, AnnouncesASignalPastAClientWhoseWriteFails)
 
     server.remove_local_signal(signal);
     client_connection->close();
+    server.close();
+    ioc.run_for(std::chrono::milliseconds(100));
+}
+
+// A constant-rule value is sent with the value indices of its first and last sample, so the peer gets the sample count too
+TEST(Server, PublishesAConstantRuleValueWithTheSamplesItHoldsFor)
+{
+    boost::asio::io_context ioc{1};
+    wss::local_signal time{"/Time",
+        wss::metadata_builder{"Time"}.data_type(wss::data_types::int64_t).linear_rule(0, 10).table("/Time").build()};
+    wss::local_signal status{"/Status",
+        wss::metadata_builder{"Status"}.data_type(wss::data_types::int64_t).constant_rule().table("/Time").build()};
+
+    wss::server server{ioc.get_executor()};
+    const auto port = free_port();
+    server.add_listener(port);
+    server.add_local_signal(time);
+    server.add_local_signal(status);
+    server.run();
+
+    wss::connection_ptr connection;
+    wss::remote_signal_ptr remote;
+    bool subscribed = false;
+    std::vector<std::tuple<std::int64_t, std::size_t, std::int64_t>> received;
+
+    wss::client client{ioc.get_executor()};
+    client.async_connect("ws://127.0.0.1:" + std::to_string(port) + "/",
+        [&](const boost::system::error_code& ec, wss::connection_ptr connected)
+        {
+            if (ec)
+                return;
+            connection = connected;
+            connection->on_available.connect([&](wss::remote_signal_ptr signal)
+            {
+                if (signal->id() != status.id())
+                    return;
+                remote = signal;
+                remote->on_subscribed.connect([&] { subscribed = true; });
+                remote->on_data_received.connect(
+                    [&](std::int64_t domain_value, std::size_t sample_count, const void *value, std::size_t)
+                    {
+                        std::int64_t held;
+                        std::memcpy(&held, value, sizeof(held));
+                        received.emplace_back(domain_value, sample_count, held);
+                    });
+                remote->subscribe();
+            });
+        });
+    ASSERT_TRUE(run_until(ioc, [&] { return subscribed; }));
+
+    // 100 samples from 5000, the one sample that follows them, and 2 samples after a gap in the domain
+    for (const auto& [domain_value, sample_count, value] : decltype(received){{5000, 100, 7}, {6000, 1, -3}, {9000, 2, 5}})
+        status.publish_data(domain_value, sample_count, &value, sizeof(value));
+
+    EXPECT_TRUE(run_until(ioc, [&] { return received.size() == 3; }));
+    EXPECT_EQ(received, (decltype(received){{5000, 100, 7}, {6000, 1, -3}, {9000, 2, 5}}));
+
+    connection->close();
     server.close();
     ioc.run_for(std::chrono::milliseconds(100));
 }

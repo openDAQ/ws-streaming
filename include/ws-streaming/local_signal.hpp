@@ -82,6 +82,9 @@ namespace wss
              * signals. It performs the necessary bookkeeping for a linear-rule domain, and
              * transmits domain signal data packets when needed.
              *
+             * For a constant-rule signal, @p data is one value, which holds for @p sample_count
+             * samples from @p domain_value on. Nothing is sent when @p sample_count is zero.
+             *
              * @param domain_value The domain value associated with this data.
              * @param sample_count The number of samples contained in the data pointed to by
              *     @p data. This value is used to update the internal counters used to implement

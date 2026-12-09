@@ -26,10 +26,20 @@ namespace wss::detail
 
             void unsubscribe() override;
 
+            /**
+             * How a peer lays out the data of a constant-rule signal.
+             */
+            enum class constant_layout
+            {
+                indexed,    /**< A value index and the value that holds from it (the specification). */
+                unindexed,  /**< The first value of a block, then each change as a 32-bit sample position and a value (version 2.0 of this library). */
+                blocks      /**< As indexed, and a value holds up to the last entry that repeats it (version 2.1 of this library). */
+            };
+
             void handle_data(
                 const void *data,
                 std::size_t size,
-                bool indexed_constants = true);
+                constant_layout layout = constant_layout::indexed);
 
             void handle_metadata(
                 const std::string& method,

@@ -2,10 +2,12 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <functional>
 #include <map>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include <boost/asio/dispatch.hpp>
 #include <boost/asio/ip/tcp.hpp>
@@ -149,6 +151,7 @@ void wss::connection::add_local_signal(local_signal& signal)
     {
         auto rule = signal.metadata().rule();
         entry->is_explicit = rule == rule_types::explicit_rule;
+        entry->is_constant = rule == rule_types::constant_rule;
 
         if (rule == rule_types::linear_rule)
             entry->table = std::make_shared<detail::linear_table>(signal.metadata());
@@ -220,7 +223,7 @@ void wss::connection::do_hello()
         0,
         "apiVersion",
         {
-            { "version", "2.0.0" }
+            { "version", "2.1.0" }
         });
 
     _peer->send_metadata(
@@ -272,8 +275,17 @@ void wss::connection::on_peer_data_received(
 {
     auto *signal = detail::remote_signal_container::find_remote_signal(signo);
     if (signal)
-        // a peer of version 2 is this library, which sends a constant-rule value without the value index of the specification
-        signal->signal->handle_data(data, size, _api_version < detail::semver(2, 0, 0));
+    {
+        using layout = detail::remote_signal_impl::constant_layout;
+
+        // a peer of version 2 is this library: 2.0 sends a constant-rule packet as the application gave it, without value indices
+        signal->signal->handle_data(
+            data,
+            size,
+            _api_version < detail::semver(2, 0, 0) ? layout::indexed
+                : _api_version < detail::semver(2, 1, 0) ? layout::unindexed
+                : layout::blocks);
+    }
 }
 
 void wss::connection::on_peer_metadata_received(
@@ -330,6 +342,7 @@ void wss::connection::refresh_local_signal_bindings(
     auto rule = entry.signal.metadata().rule();
 
     entry.is_explicit = rule == rule_types::explicit_rule;
+    entry.is_constant = rule == rule_types::constant_rule;
 
     if (rule == rule_types::linear_rule)
     {
@@ -374,12 +387,16 @@ void wss::connection::on_local_signal_data_published(
     const void *data,
     std::size_t size)
 {
+    // a constant-rule value that holds for no sample is not sent
+    if (entry->is_constant && !sample_count)
+        return;
+
     auto domain_table = entry->domain_table.lock();
 
     if (domain_table)
     {
         std::int64_t index
-            = entry->is_explicit
+            = entry->is_explicit || entry->is_constant
                 ? entry->value_index
                 : domain_table->driven_index();
 
@@ -397,9 +414,31 @@ void wss::connection::on_local_signal_data_published(
         }
     }
 
-    _peer->send_data(
-        entry->signo,
-        boost::asio::const_buffer{data, size});
+    if (entry->is_constant)
+    {
+        // the value goes out with the value index of its first sample and, to tell how many samples it holds for, with that of its last
+        const std::size_t entry_count = sample_count > 1 ? 2 : 1;
+        std::vector<std::uint8_t> entries(entry_count * (sizeof(std::uint64_t) + size));
+
+        for (std::size_t i = 0; i < entry_count; ++i)
+        {
+            const auto index = boost::endian::native_to_little(
+                static_cast<std::uint64_t>(entry->value_index + i * (sample_count - 1)));
+            auto *target = entries.data() + i * (sizeof(index) + size);
+
+            std::memcpy(target, &index, sizeof(index));
+            std::memcpy(target + sizeof(index), data, size);
+        }
+
+        _peer->send_data(
+            entry->signo,
+            boost::asio::const_buffer{entries.data(), entries.size()});
+    }
+
+    else
+        _peer->send_data(
+            entry->signo,
+            boost::asio::const_buffer{data, size});
 
     entry->value_index += sample_count;
 

@@ -43,7 +43,7 @@ void wss::detail::remote_signal_impl::unsubscribe()
 void wss::detail::remote_signal_impl::handle_data(
     const void *data,
     std::size_t size,
-    bool indexed_constants)
+    constant_layout layout)
 {
     if (!_is_subscribed)
         return;
@@ -83,23 +83,61 @@ void wss::detail::remote_signal_impl::handle_data(
             domain_table->drive_to(_value_index);
     }
 
-    else if (indexed_constants && _metadata.rule() == rule_types::constant_rule)
+    else if (_metadata.rule() == rule_types::constant_rule)
     {
-        // each entry is the 64-bit value index from which the value holds, followed by the value
-        const auto *entry = static_cast<const std::uint8_t *>(data);
-        const auto entry_size = sizeof(std::uint64_t) + _sample_size;
-        auto domain_table = _domain_table.lock();
+        if (!_sample_size)
+            return;
 
-        for (; _sample_size && size >= entry_size; entry += entry_size, size -= entry_size)
+        // a value arrives with a sample count of 0 when the peer does not tell how many samples it holds for
+        const auto *entry = static_cast<const std::uint8_t *>(data);
+        auto domain_table = _domain_table.lock();
+        const auto domain_value_at = [&](std::int64_t index) { return domain_table ? domain_table->value_at(index) : 0; };
+
+        if (layout == constant_layout::unindexed)
+        {
+            // the block starts at the index that the domain signal was last set to
+            const auto first = domain_table ? domain_table->driven_index() : 0;
+
+            for (std::uint32_t position = 0; size >= _sample_size; entry += sizeof(position), size -= sizeof(position))
+            {
+                on_data_received(domain_value_at(first + position), 0, entry, _sample_size);
+                entry += _sample_size;
+                size -= _sample_size;
+
+                if (size < sizeof(position))
+                    break;
+
+                std::memcpy(&position, entry, sizeof(position));
+                position = boost::endian::little_to_native(position);
+            }
+
+            return;
+        }
+
+        const auto entry_size = sizeof(std::uint64_t) + _sample_size;
+        const auto index_of = [](const std::uint8_t *at)
         {
             std::uint64_t index;
-            std::memcpy(&index, entry, sizeof(index));
-            index = boost::endian::little_to_native(index);
+            std::memcpy(&index, at, sizeof(index));
+            return boost::endian::little_to_native(index);
+        };
+
+        for (const auto *end = entry + size / entry_size * entry_size, *next = entry; entry < end; entry = next)
+        {
+            // entries that repeat a value make one block of samples, which ends with the last of them
+            do
+                next += entry_size;
+            while (layout == constant_layout::blocks
+                && next < end
+                && !std::memcmp(next + sizeof(std::uint64_t), entry + sizeof(std::uint64_t), _sample_size));
+
+            const auto first = index_of(entry);
+            const auto last = index_of(next - entry_size);
 
             on_data_received(
-                domain_table ? domain_table->value_at(static_cast<std::int64_t>(index)) : 0,
-                1,
-                entry + sizeof(index),
+                domain_value_at(static_cast<std::int64_t>(first)),
+                layout == constant_layout::blocks && last >= first ? static_cast<std::size_t>(last - first + 1) : 0,
+                entry + sizeof(std::uint64_t),
                 _sample_size);
         }
 
