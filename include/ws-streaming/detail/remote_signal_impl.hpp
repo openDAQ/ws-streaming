@@ -13,6 +13,7 @@
 
 #include <ws-streaming/remote_signal.hpp>
 #include <ws-streaming/detail/linear_table.hpp>
+#include <ws-streaming/detail/peer_features.hpp>
 
 namespace wss::detail
 {
@@ -28,7 +29,8 @@ namespace wss::detail
 
             void handle_data(
                 const void *data,
-                std::size_t size);
+                std::size_t size,
+                constant_layout constants = constant_layout::indexed);
 
             void handle_metadata(
                 const std::string& method,
@@ -52,6 +54,8 @@ namespace wss::detail
             void handle_signal_rate(const nlohmann::json& params);
             void handle_data(const nlohmann::json& params);
             void handle_time(const nlohmann::json& params);
+            void handle_indexed_constants(const void *data, std::size_t size);
+            void handle_unindexed_constants(const void *data, std::size_t size);
 
         private:
 

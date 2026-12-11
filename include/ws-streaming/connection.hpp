@@ -23,6 +23,7 @@
 #include <ws-streaming/detail/command_interface_client.hpp>
 #include <ws-streaming/detail/local_signal_container.hpp>
 #include <ws-streaming/detail/peer.hpp>
+#include <ws-streaming/detail/peer_features.hpp>
 #include <ws-streaming/detail/registered_local_signal.hpp>
 #include <ws-streaming/detail/remote_signal_container.hpp>
 #include <ws-streaming/detail/remote_signal_impl.hpp>
@@ -325,7 +326,7 @@ namespace wss
             boost::asio::any_io_executor _executor;
             boost::asio::steady_timer _keep_alive{_executor};
 
-            detail::semver _api_version;
+            detail::peer_features _peer_features;
             std::string _remote_stream_id;
             std::string _local_stream_id;
             std::unique_ptr<detail::command_interface_client> _command_interface_client;
