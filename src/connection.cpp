@@ -20,6 +20,7 @@
 #include <ws-streaming/detail/in_band_command_interface_client.hpp>
 #include <ws-streaming/detail/linear_table.hpp>
 #include <ws-streaming/detail/peer.hpp>
+#include <ws-streaming/detail/peer_features.hpp>
 #include <ws-streaming/detail/registered_local_signal.hpp>
 #include <ws-streaming/detail/remote_signal_impl.hpp>
 #include <ws-streaming/detail/semver.hpp>
@@ -272,7 +273,7 @@ void wss::connection::on_peer_data_received(
 {
     auto *signal = detail::remote_signal_container::find_remote_signal(signo);
     if (signal)
-        signal->signal->handle_data(data, size);
+        signal->signal->handle_data(data, size, _peer_features.constants);
 }
 
 void wss::connection::on_peer_metadata_received(
@@ -472,7 +473,8 @@ void wss::connection::handle_api_version(
     if (params.is_object()
             && params.contains("version")
             && params["version"].is_string())
-        _api_version = detail::semver::try_parse(params["version"]).value_or(detail::semver());
+        _peer_features = detail::peer_features::from_api_version(
+            detail::semver::try_parse(params["version"]));
 }
 
 void wss::connection::handle_init(
@@ -489,7 +491,7 @@ void wss::connection::handle_init(
             params["commandInterfaces"],
             _peer);
 
-    if (_is_client && _api_version >= detail::semver(2, 0, 0))
+    if (_is_client && _peer_features.bidirectional)
         do_hello();
 }
 

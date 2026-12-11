@@ -10,6 +10,7 @@ set(sources
     ./detail/local_signal_container.cpp
     ./detail/base_peer.cpp
     ./detail/peer.cpp
+    ./detail/peer_features.cpp
     ./detail/remote_signal_container.cpp
     ./detail/remote_signal_impl.cpp
     ./detail/semver.cpp
@@ -48,6 +49,7 @@ set(headers
     ../include/ws-streaming/detail/linear_table.hpp
     ../include/ws-streaming/detail/local_signal_container.hpp
     ../include/ws-streaming/detail/peer.hpp
+    ../include/ws-streaming/detail/peer_features.hpp
     ../include/ws-streaming/detail/registered_local_signal.hpp
     ../include/ws-streaming/detail/remote_signal_container.hpp
     ../include/ws-streaming/detail/remote_signal_impl.hpp
