@@ -267,7 +267,8 @@ void wss::detail::remote_signal_impl::handle_signal(
     }
 
     _is_explicit = _metadata.rule() == rule_types::explicit_rule;
-    _value_index = _metadata.value_index().value_or(_value_index);
+    // a description without valueIndex starts the signal at the beginning of its table (specification, "Signal Description")
+    _value_index = _metadata.value_index().value_or(0);
 
     auto table_id = _metadata.table_id();
 
