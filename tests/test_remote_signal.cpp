@@ -122,3 +122,40 @@ TEST(RemoteSignal, ConstantRuleChangesWithoutAnIndexAreDeliveredAtTheirPositions
 
     EXPECT_EQ(received, (std::vector<std::tuple<std::int64_t, std::size_t, std::int32_t>>{{5000, 0, 7}, {5050, 0, 3}, {5080, 0, 2}}));
 }
+
+// A signal description without valueIndex starts the signal at the beginning of its table, also when an earlier
+// description gave one (a device can describe the signal again after a resubscribe)
+TEST(RemoteSignal, DescriptionWithoutValueIndexStartsAtTheBeginningOfTheTable)
+{
+    // a linear time signal that has sample index 100 at 5000 and adds 10 per sample
+    auto time = std::make_shared<remote_signal_impl>("time");
+    time->handle_metadata("subscribe", nlohmann::json::object());
+    time->handle_metadata("signal", {
+        { "tableId", "table" },
+        { "definition", { { "rule", "linear" }, { "linear", { { "delta", 10 } } }, { "dataType", "uint64" } } },
+    });
+    const wss::detail::streaming_protocol::linear_payload start{100, 5000};
+    time->handle_data(&start, sizeof(start));
+
+    auto value = std::make_shared<remote_signal_impl>("value");
+    value->on_table_sought.connect([time](const std::string&) { return time; });
+    value->handle_metadata("subscribe", nlohmann::json::object());
+
+    std::vector<std::pair<std::int64_t, std::size_t>> received;
+    value->on_data_received.connect(
+        [&](std::int64_t domain_value, std::size_t sample_count, const void *, std::size_t)
+        {
+            received.emplace_back(domain_value, sample_count);
+        });
+
+    const nlohmann::json definition = { { "rule", "explicit" }, { "dataType", "int32" } };
+    const std::int32_t samples[] = {1, 2};
+
+    // first described from index 104, then described again without valueIndex
+    value->handle_metadata("signal", { { "tableId", "table" }, { "valueIndex", 104 }, { "definition", definition } });
+    value->handle_data(samples, sizeof(samples));
+    value->handle_metadata("signal", { { "tableId", "table" }, { "definition", definition } });
+    value->handle_data(samples, sizeof(samples));
+
+    EXPECT_EQ(received, (std::vector<std::pair<std::int64_t, std::size_t>>{{5040, 2}, {4000, 2}}));
+}
