@@ -2,14 +2,18 @@
 
 #include <chrono>
 #include <cstdint>
+#include <cstring>
 #include <memory>
 #include <string>
 #include <thread>
+#include <tuple>
+#include <vector>
 
 #include <boost/asio/buffer.hpp>
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/ip/tcp.hpp>
 #include <boost/asio/write.hpp>
+#include <boost/endian/conversion.hpp>
 
 #include <gtest/gtest.h>
 
@@ -96,6 +100,138 @@ TEST(Server, AnnouncesASignalPastAClientWhoseWriteFails)
     server.remove_local_signal(signal);
     client_connection->close();
     server.close();
+    ioc.run_for(std::chrono::milliseconds(100));
+}
+
+// A constant-rule value is sent as the specification's entry, at the value index of its first sample, and the client of
+// this library reads it at the domain value it holds from
+TEST(Server, PublishesAConstantRuleValueAtTheValueIndexOfItsFirstSample)
+{
+    boost::asio::io_context ioc{1};
+    wss::local_signal time{"/Time",
+        wss::metadata_builder{"Time"}.data_type(wss::data_types::int64_t).linear_rule(0, 10).table("/Time").build()};
+    wss::local_signal status{"/Status",
+        wss::metadata_builder{"Status"}.data_type(wss::data_types::int64_t).constant_rule().table("/Time").build()};
+
+    wss::server server{ioc.get_executor()};
+    const auto port = free_port();
+    server.add_listener(port);
+    server.add_local_signal(time);
+    server.add_local_signal(status);
+    server.run();
+
+    wss::connection_ptr connection;
+    wss::remote_signal_ptr remote;
+    bool subscribed = false;
+    std::vector<std::tuple<std::int64_t, std::size_t, std::int64_t>> received;
+
+    wss::client client{ioc.get_executor()};
+    client.async_connect("ws://127.0.0.1:" + std::to_string(port) + "/",
+        [&](const boost::system::error_code& ec, wss::connection_ptr connected)
+        {
+            if (ec)
+                return;
+            connection = connected;
+            connection->on_available.connect([&](wss::remote_signal_ptr signal)
+            {
+                if (signal->id() != status.id())
+                    return;
+                remote = signal;
+                remote->on_subscribed.connect([&] { subscribed = true; });
+                remote->on_data_received.connect(
+                    [&](std::int64_t domain_value, std::size_t sample_count, const void *value, std::size_t)
+                    {
+                        std::int64_t held;
+                        std::memcpy(&held, value, sizeof(held));
+                        received.emplace_back(domain_value, sample_count, held);
+                    });
+                remote->subscribe();
+            });
+        });
+    ASSERT_TRUE(run_until(ioc, [&] { return subscribed; }));
+
+    // 100 samples from 5000, the one sample that follows them, and 2 samples after a gap in the domain; the client is
+    // not told how many samples a value holds for
+    for (const auto& [domain_value, sample_count, value] : decltype(received){{5000, 100, 7}, {6000, 1, -3}, {9000, 2, 5}})
+        status.publish_data(domain_value, sample_count, &value, sizeof(value));
+
+    EXPECT_TRUE(run_until(ioc, [&] { return received.size() == 3; }));
+    EXPECT_EQ(received, (decltype(received){{5000, 0, 7}, {6000, 0, -3}, {9000, 0, 5}}));
+
+    connection->close();
+    server.close();
+    ioc.run_for(std::chrono::milliseconds(100));
+}
+
+// On the wire, the server announces API version 2.1.0 and sends each constant-rule value as the specification's entry:
+// the 64-bit value index of its first sample, then the value
+TEST(Server, SendsAConstantRuleValueAsAValueIndexAndTheValue)
+{
+    boost::asio::io_context ioc{1};
+    wss::local_signal time{"/Time",
+        wss::metadata_builder{"Time"}.data_type(wss::data_types::int64_t).linear_rule(0, 10).table("/Time").build()};
+    wss::local_signal status{"/Status",
+        wss::metadata_builder{"Status"}.data_type(wss::data_types::int64_t).constant_rule().table("/Time").build()};
+
+    tcp::acceptor acceptor{ioc, {boost::asio::ip::make_address("127.0.0.1"), 0}};
+    tcp::socket server_socket{ioc};
+    tcp::socket peer_socket{ioc};
+    peer_socket.connect(acceptor.local_endpoint());
+    acceptor.accept(server_socket);
+
+    auto connection = std::make_shared<wss::connection>(std::move(server_socket), false, "server");
+    connection->add_local_signal(time);
+    connection->add_local_signal(status);
+
+    // a peer that records what the server sends
+    auto peer = std::make_shared<wss::detail::peer>(std::move(peer_socket), true);
+    std::string api_version;
+    unsigned status_signo = 0;
+    std::vector<std::vector<std::uint8_t>> status_data;
+    peer->on_metadata_received.connect(
+        [&](unsigned signo, const std::string& method, const nlohmann::json& params)
+        {
+            if (method == "apiVersion")
+                api_version = params.value("version", std::string());
+            else if (method == "subscribe" && params.value("signalId", std::string()) == status.id())
+                status_signo = signo;
+        });
+    peer->on_data_received.connect(
+        [&](unsigned signo, const std::uint8_t *data, std::size_t size)
+        {
+            if (signo && signo == status_signo)
+                status_data.emplace_back(data, data + size);
+        });
+
+    connection->run();
+    peer->run();
+    ASSERT_TRUE(run_until(ioc, [&] { return !api_version.empty(); }));
+    EXPECT_EQ(api_version, "2.1.0");
+
+    peer->send_metadata(0, "request", {
+        { "jsonrpc", "2.0" }, { "id", 1 }, { "method", "server.subscribe" }, { "params", { status.id() } } });
+    ASSERT_TRUE(run_until(ioc, [&] { return status_signo != 0; }));
+
+    // 100 samples of 7, then one of -3
+    const std::int64_t first = 7, second = -3;
+    status.publish_data(5000, 100, &first, sizeof(first));
+    status.publish_data(6000, 1, &second, sizeof(second));
+    ASSERT_TRUE(run_until(ioc, [&] { return status_data.size() == 2; }));
+
+    const auto entry = [](std::uint64_t index, std::int64_t value)
+    {
+        std::vector<std::uint8_t> bytes(sizeof(index) + sizeof(value));
+        index = boost::endian::native_to_little(index);
+        value = boost::endian::native_to_little(value);
+        std::memcpy(bytes.data(), &index, sizeof(index));
+        std::memcpy(bytes.data() + sizeof(index), &value, sizeof(value));
+        return bytes;
+    };
+    EXPECT_EQ(status_data[0], entry(0, 7));
+    EXPECT_EQ(status_data[1], entry(100, -3));
+
+    peer->stop();
+    connection->close();
     ioc.run_for(std::chrono::milliseconds(100));
 }
 

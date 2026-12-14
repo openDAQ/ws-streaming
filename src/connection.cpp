@@ -2,10 +2,12 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <functional>
 #include <map>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include <boost/asio/dispatch.hpp>
 #include <boost/asio/ip/tcp.hpp>
@@ -150,6 +152,7 @@ void wss::connection::add_local_signal(local_signal& signal)
     {
         auto rule = signal.metadata().rule();
         entry->is_explicit = rule == rule_types::explicit_rule;
+        entry->is_constant = rule == rule_types::constant_rule;
 
         if (rule == rule_types::linear_rule)
             entry->table = std::make_shared<detail::linear_table>(signal.metadata());
@@ -221,7 +224,8 @@ void wss::connection::do_hello()
         0,
         "apiVersion",
         {
-            { "version", "2.0.0" }
+            // 2.1.0 sends constant-rule data as the specification says, with the value index of each value
+            { "version", "2.1.0" }
         });
 
     _peer->send_metadata(
@@ -330,6 +334,7 @@ void wss::connection::refresh_local_signal_bindings(
     auto rule = entry.signal.metadata().rule();
 
     entry.is_explicit = rule == rule_types::explicit_rule;
+    entry.is_constant = rule == rule_types::constant_rule;
 
     if (rule == rule_types::linear_rule)
     {
@@ -374,12 +379,16 @@ void wss::connection::on_local_signal_data_published(
     const void *data,
     std::size_t size)
 {
+    // a constant-rule value that holds for no sample is not sent
+    if (entry->is_constant && !sample_count)
+        return;
+
     auto domain_table = entry->domain_table.lock();
 
     if (domain_table)
     {
         std::int64_t index
-            = entry->is_explicit
+            = entry->is_explicit || entry->is_constant
                 ? entry->value_index
                 : domain_table->driven_index();
 
@@ -397,9 +406,23 @@ void wss::connection::on_local_signal_data_published(
         }
     }
 
-    _peer->send_data(
-        entry->signo,
-        boost::asio::const_buffer{data, size});
+    // a constant-rule value goes out as the specification's entry: the value index of its first sample, then the value
+    if (entry->is_constant)
+    {
+        std::vector<std::uint8_t> value_entry(sizeof(std::uint64_t) + size);
+        const auto index = boost::endian::native_to_little(static_cast<std::uint64_t>(entry->value_index));
+        std::memcpy(value_entry.data(), &index, sizeof(index));
+        std::memcpy(value_entry.data() + sizeof(index), data, size);
+
+        _peer->send_data(
+            entry->signo,
+            boost::asio::const_buffer{value_entry.data(), value_entry.size()});
+    }
+
+    else
+        _peer->send_data(
+            entry->signo,
+            boost::asio::const_buffer{data, size});
 
     entry->value_index += sample_count;
 
