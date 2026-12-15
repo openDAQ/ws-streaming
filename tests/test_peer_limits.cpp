@@ -531,6 +531,61 @@ TEST_F(PeerBufferLimits, EmptyWsFrameIsHarmless)
     EXPECT_EQ(received[0].payload, pattern(300));
 }
 
+// A device may cut a packet at the end of one message and send the rest at the start of the next (HBK T100).
+// The cut packet and the ones after it must all arrive, whether the cut falls in the header or in the payload.
+TEST_F(PeerBufferLimits, WsPacketCutBetweenMessagesIsReassembled)
+{
+    connect(WS);
+    stop_after = 3;
+    subject->run();
+
+    std::vector<std::uint8_t> stream;
+    for (unsigned i = 0; i < 3; ++i)
+    {
+        auto packet = make_packet(SIGNO + i, pattern(300 + i));
+        stream.insert(stream.end(), packet.begin(), packet.end());
+    }
+
+    // cuts: inside the second packet's header and inside the third packet's payload
+    std::vector<std::uint8_t> batch;
+    std::size_t begin = 0;
+    for (std::size_t end : {std::size_t{311}, std::size_t{700}, stream.size()})
+    {
+        auto frame = make_ws_frame({stream.begin() + begin, stream.begin() + end});
+        batch.insert(batch.end(), frame.begin(), frame.end());
+        begin = end;
+    }
+
+    send(std::move(batch));
+
+    run_until_closed();
+
+    ASSERT_FALSE(timed_out);
+    ASSERT_EQ(received.size(), 3u);
+    for (unsigned i = 0; i < 3; ++i)
+    {
+        EXPECT_EQ(received[i].signo, SIGNO + i);
+        EXPECT_EQ(received[i].payload, pattern(300 + i));
+    }
+}
+
+// A cut packet is kept until its rest arrives, so a peer that never sends the rest must not make it grow without bound.
+TEST_F(PeerBufferLimits, WsPacketLargerThanTheMaximumAcrossMessagesClosesTheConnection)
+{
+    connect(WS);
+    subject->run();
+
+    for (std::size_t sent = 0; sent < OVERSIZED_PREFIX; sent += 32 * 1024)
+        send(make_ws_frame(sent ? pattern(32 * 1024) : make_truncated_packet(SIGNO, OVERSIZED_PAYLOAD, 32 * 1024)));
+
+    run_until_closed();
+
+    ASSERT_FALSE(timed_out);
+    EXPECT_TRUE(received.empty());
+    ASSERT_TRUE(close_ec.has_value());
+    EXPECT_EQ(*close_ec, boost::asio::error::no_buffer_space);
+}
+
 // The handed-over data arrives before any read has happened, so the buffer has to be grown to
 // hold it rather than filled by degrees.
 TEST_F(PeerBufferLimits, HandedOverDataLargerThanTheInitialBufferIsProcessed)

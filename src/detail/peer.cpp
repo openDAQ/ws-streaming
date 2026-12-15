@@ -25,11 +25,11 @@ using namespace std::placeholders;
 
 wss::detail::peer::peer(
         boost::asio::ip::tcp::socket&& socket,
-        bool /*is_client*/,
+        bool is_client,
         bool use_tcp_protocol,
         std::size_t rx_buffer_size,
         std::size_t tx_buffer_size)
-    : base_peer(use_tcp_protocol, rx_buffer_size)
+    : base_peer(is_client, use_tcp_protocol, rx_buffer_size)
     , _socket{std::move(socket)}
     , _tx_buffer(tx_buffer_size)
 {

@@ -8,6 +8,7 @@
 
 #include <boost/asio/any_io_executor.hpp>
 #include <boost/asio/ip/tcp.hpp>
+#include <boost/asio/steady_timer.hpp>
 #include <boost/beast/core/tcp_stream.hpp>
 #include <boost/signals2/connection.hpp>
 #include <boost/signals2/signal.hpp>
@@ -265,6 +266,7 @@ namespace wss
         private:
 
             void do_hello();
+            void do_keep_alive();
 
             void on_peer_data_received(
                 unsigned signo,
@@ -321,6 +323,7 @@ namespace wss
             bool _is_client;
             std::shared_ptr<detail::base_peer> _peer;
             boost::asio::any_io_executor _executor;
+            boost::asio::steady_timer _keep_alive{_executor};
 
             detail::semver _api_version;
             std::string _remote_stream_id;

@@ -3,6 +3,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <optional>
 #include <string>
 
@@ -16,7 +17,7 @@ namespace wss::detail
         /**
          * The maximum possible frame header size, in bytes.
          */
-        constexpr std::size_t MAX_HEADER_SIZE = 10;
+        constexpr std::size_t MAX_HEADER_SIZE = 14;
 
         /**
          * The magic key string to be used for calculating the value of the Sec-WebSocket-Accept
@@ -54,19 +55,21 @@ namespace wss::detail
          * @param opcode The WebSocket opcode.
          * @param flags A combination of WebSocket flag values.
          * @param payload_size The size of the payload in bytes.
+         * @param masked True for a frame that a client sends, which section 5.3 of RFC 6455
+         *     requires to be masked. The masking key is zero, so the payload is sent as it is.
          *
          * @return The size of the generated header in bytes.
          */
         inline std::size_t generate_header(std::uint8_t *header,
-            unsigned opcode, unsigned flags, std::size_t payload_size)
+            unsigned opcode, unsigned flags, std::size_t payload_size, bool masked = false)
         {
             header[0] = static_cast<std::uint8_t>(opcode | flags);
             std::uint64_t payload_size_64 = payload_size;
+            std::size_t size = 2;
 
             if (payload_size <= 125)
             {
                 header[1] = static_cast<std::uint8_t>(payload_size_64);
-                return 2;
             }
 
             else if (payload_size_64 <= 65535)
@@ -74,7 +77,7 @@ namespace wss::detail
                 header[1] = 126;
                 header[2] = static_cast<std::uint8_t>(payload_size_64 >> 8);
                 header[3] = static_cast<std::uint8_t>(payload_size_64);
-                return 4;
+                size = 4;
             }
 
             else
@@ -88,8 +91,17 @@ namespace wss::detail
                 header[7] = static_cast<std::uint8_t>(payload_size_64 >> 16);
                 header[8] = static_cast<std::uint8_t>(payload_size_64 >> 8);
                 header[9] = static_cast<std::uint8_t>(payload_size_64);
-                return 10;
+                size = 10;
             }
+
+            if (masked)
+            {
+                header[1] |= 0x80;
+                std::memset(header + size, 0, 4);
+                size += 4;
+            }
+
+            return size;
         }
 
         /**
