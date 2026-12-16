@@ -20,9 +20,12 @@ namespace wss::detail
 
             struct remote_signal_entry
             {
-                remote_signal_entry(const std::string& id, bool hidden)
+                remote_signal_entry(
+                        const std::string& id,
+                        bool hidden,
+                        const std::shared_ptr<const peer_features>& peer_features)
                     : hidden(hidden)
-                    , signal(std::make_shared<detail::remote_signal_impl>(id))
+                    , signal(std::make_shared<detail::remote_signal_impl>(id, peer_features))
                 {
                 }
 
@@ -37,7 +40,8 @@ namespace wss::detail
 
             std::pair<bool, remote_signal_entry&> add_remote_signal(
                 const std::string& id,
-                bool hidden);
+                bool hidden,
+                const std::shared_ptr<const peer_features>& peer_features);
 
             remote_signal_entry *find_remote_signal(const std::string& id);
             remote_signal_entry *find_table(const std::string& table_id);

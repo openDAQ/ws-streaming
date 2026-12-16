@@ -273,7 +273,7 @@ void wss::connection::on_peer_data_received(
 {
     auto *signal = detail::remote_signal_container::find_remote_signal(signo);
     if (signal)
-        signal->signal->handle_data(data, size, _peer_features.constants);
+        signal->signal->handle_data(data, size);
 }
 
 void wss::connection::on_peer_metadata_received(
@@ -473,7 +473,7 @@ void wss::connection::handle_api_version(
     if (params.is_object()
             && params.contains("version")
             && params["version"].is_string())
-        _peer_features = detail::peer_features::from_api_version(
+        *_peer_features = detail::peer_features::from_api_version(
             detail::semver::try_parse(params["version"]));
 }
 
@@ -491,7 +491,7 @@ void wss::connection::handle_init(
             params["commandInterfaces"],
             _peer);
 
-    if (_is_client && _peer_features.bidirectional)
+    if (_is_client && _peer_features->bidirectional)
         do_hello();
 }
 
@@ -514,7 +514,7 @@ void wss::connection::handle_available(
         if (!id.is_string())
             continue;
 
-        auto [added, signal] = add_remote_signal(id, false);
+        auto [added, signal] = add_remote_signal(id, false, _peer_features);
 
         // The signal can already be known if the peer sent a subscribe for it
         // before advertising it (see handle_subscribe()), in which case it was recorded as
@@ -555,7 +555,7 @@ void wss::connection::handle_subscribe(
     if (signal_id.empty())
         return;
 
-    auto [added, signal] = add_remote_signal(signal_id, true);
+    auto [added, signal] = add_remote_signal(signal_id, true, _peer_features);
 
     if (added)
     {

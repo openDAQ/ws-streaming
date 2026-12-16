@@ -21,16 +21,19 @@ namespace wss::detail
     {
         public:
 
-            remote_signal_impl(const std::string& id);
+            /**
+             * @param peer_features The protocol behaviors of the peer, shared with its connection, which updates them
+             *     when the peer announces its version.
+             */
+            remote_signal_impl(
+                const std::string& id,
+                std::shared_ptr<const peer_features> peer_features);
 
             void subscribe() override;
 
             void unsubscribe() override;
 
-            void handle_data(
-                const void *data,
-                std::size_t size,
-                constant_layout constants = constant_layout::indexed);
+            void handle_data(const void *data, std::size_t size);
 
             void handle_metadata(
                 const std::string& method,
@@ -58,6 +61,8 @@ namespace wss::detail
             void handle_unindexed_constants(const void *data, std::size_t size);
 
         private:
+
+            std::shared_ptr<const peer_features> _peer_features;
 
             unsigned _subscription_count = 0;
 

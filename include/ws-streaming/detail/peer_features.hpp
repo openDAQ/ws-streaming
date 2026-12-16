@@ -49,6 +49,6 @@ namespace wss::detail
         /**
          * How the peer lays out the data of a constant-rule signal.
          */
-        constant_layout constants = constant_layout::indexed;
+        constant_layout constants_layout = constant_layout::indexed;
     };
 }

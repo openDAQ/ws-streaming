@@ -326,7 +326,8 @@ namespace wss
             boost::asio::any_io_executor _executor;
             boost::asio::steady_timer _keep_alive{_executor};
 
-            detail::peer_features _peer_features;
+            // shared with the remote signals, which read the constant-rule layout from it
+            std::shared_ptr<detail::peer_features> _peer_features = std::make_shared<detail::peer_features>();
             std::string _remote_stream_id;
             std::string _local_stream_id;
             std::unique_ptr<detail::command_interface_client> _command_interface_client;

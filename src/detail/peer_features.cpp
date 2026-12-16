@@ -17,7 +17,7 @@ wss::detail::peer_features::from_api_version(const std::optional<semver>& api_ve
 
     // API version 2.0.x sends constant-rule data in the layout of an openDAQ constant packet; 2.1.0 is fixed and follows the specification
     if (*api_version >= semver(2, 0, 0) && *api_version < semver(2, 1, 0))
-        features.constants = constant_layout::unindexed;
+        features.constants_layout = constant_layout::unindexed;
 
     return features;
 }

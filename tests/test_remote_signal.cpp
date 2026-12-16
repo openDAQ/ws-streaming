@@ -32,29 +32,31 @@ TEST(PeerFeatures, AreDerivedFromTheAnnouncedApiVersion)
     {
         const auto features = peer_features::from_api_version(version);
         EXPECT_FALSE(features.bidirectional);
-        EXPECT_EQ(features.constants, constant_layout::indexed);
+        EXPECT_EQ(features.constants_layout, constant_layout::indexed);
     }
 
     for (const auto& version : { semver(2, 0, 0), semver(2, 0, 7) })
     {
         const auto features = peer_features::from_api_version(version);
         EXPECT_TRUE(features.bidirectional);
-        EXPECT_EQ(features.constants, constant_layout::unindexed);
+        EXPECT_EQ(features.constants_layout, constant_layout::unindexed);
     }
 
     for (const auto& version : { semver(2, 1, 0), semver(2, 5, 1), semver(3, 0, 0) })
     {
         const auto features = peer_features::from_api_version(version);
         EXPECT_TRUE(features.bidirectional);
-        EXPECT_EQ(features.constants, constant_layout::indexed);
+        EXPECT_EQ(features.constants_layout, constant_layout::indexed);
     }
 }
 
 // A constant-rule signal sends the value index of each change and the value from there on (the status signal of an HBK T100)
 TEST(RemoteSignal, ConstantRuleEntryIsDeliveredAtTheDomainValueOfItsIndex)
 {
+    const auto features = std::make_shared<const peer_features>();
+
     // a linear time signal that has sample index 100 at 5000 and adds 10 per sample
-    auto time = std::make_shared<remote_signal_impl>("time");
+    auto time = std::make_shared<remote_signal_impl>("time", features);
     time->handle_metadata("subscribe", nlohmann::json::object());
     time->handle_metadata("signal", {
         { "tableId", "table" },
@@ -63,7 +65,7 @@ TEST(RemoteSignal, ConstantRuleEntryIsDeliveredAtTheDomainValueOfItsIndex)
     const wss::detail::streaming_protocol::linear_payload start{100, 5000};
     time->handle_data(&start, sizeof(start));
 
-    auto status = std::make_shared<remote_signal_impl>("status");
+    auto status = std::make_shared<remote_signal_impl>("status", features);
     status->on_table_sought.connect([time](const std::string&) { return time; });
     status->handle_metadata("subscribe", nlohmann::json::object());
     status->handle_metadata("signal", {
@@ -80,7 +82,7 @@ TEST(RemoteSignal, ConstantRuleEntryIsDeliveredAtTheDomainValueOfItsIndex)
 
     // two entries: the value 7 from index 104 and the value -3 from index 110, for an untold number of samples
     const std::int64_t entries[] = {104, 7, 110, -3};
-    status->handle_data(entries, sizeof(entries), constant_layout::indexed);
+    status->handle_data(entries, sizeof(entries));
 
     EXPECT_EQ(received, (std::vector<std::tuple<std::int64_t, std::size_t, std::int64_t>>{{5040, 0, 7}, {5100, 0, -3}}));
 }
@@ -89,8 +91,11 @@ TEST(RemoteSignal, ConstantRuleEntryIsDeliveredAtTheDomainValueOfItsIndex)
 // its values are delivered at their sample positions from the index the domain was driven to
 TEST(RemoteSignal, ConstantRuleChangesWithoutAnIndexAreDeliveredAtTheirPositions)
 {
+    // a peer that announces API version 2.0.x
+    const auto features = std::make_shared<const peer_features>(peer_features::from_api_version(semver(2, 0, 0)));
+
     // a linear time signal that has sample index 100 at 5000 and adds 10 per sample
-    auto time = std::make_shared<remote_signal_impl>("time");
+    auto time = std::make_shared<remote_signal_impl>("time", features);
     time->handle_metadata("subscribe", nlohmann::json::object());
     time->handle_metadata("signal", {
         { "tableId", "table" },
@@ -99,7 +104,7 @@ TEST(RemoteSignal, ConstantRuleChangesWithoutAnIndexAreDeliveredAtTheirPositions
     const wss::detail::streaming_protocol::linear_payload start{100, 5000};
     time->handle_data(&start, sizeof(start));
 
-    auto status = std::make_shared<remote_signal_impl>("status");
+    auto status = std::make_shared<remote_signal_impl>("status", features);
     status->on_table_sought.connect([time](const std::string&) { return time; });
     status->handle_metadata("subscribe", nlohmann::json::object());
     status->handle_metadata("signal", {
@@ -118,7 +123,7 @@ TEST(RemoteSignal, ConstantRuleChangesWithoutAnIndexAreDeliveredAtTheirPositions
 
     // the value 7 from the start of the packet, 3 from sample 5 and 2 from sample 8
     const std::int32_t packet[] = {7, 5, 3, 8, 2};
-    status->handle_data(packet, sizeof(packet), constant_layout::unindexed);
+    status->handle_data(packet, sizeof(packet));
 
     EXPECT_EQ(received, (std::vector<std::tuple<std::int64_t, std::size_t, std::int32_t>>{{5000, 0, 7}, {5050, 0, 3}, {5080, 0, 2}}));
 }
@@ -127,8 +132,10 @@ TEST(RemoteSignal, ConstantRuleChangesWithoutAnIndexAreDeliveredAtTheirPositions
 // description gave one (a device can describe the signal again after a resubscribe)
 TEST(RemoteSignal, DescriptionWithoutValueIndexStartsAtTheBeginningOfTheTable)
 {
+    const auto features = std::make_shared<const peer_features>();
+
     // a linear time signal that has sample index 100 at 5000 and adds 10 per sample
-    auto time = std::make_shared<remote_signal_impl>("time");
+    auto time = std::make_shared<remote_signal_impl>("time", features);
     time->handle_metadata("subscribe", nlohmann::json::object());
     time->handle_metadata("signal", {
         { "tableId", "table" },
@@ -137,7 +144,7 @@ TEST(RemoteSignal, DescriptionWithoutValueIndexStartsAtTheBeginningOfTheTable)
     const wss::detail::streaming_protocol::linear_payload start{100, 5000};
     time->handle_data(&start, sizeof(start));
 
-    auto value = std::make_shared<remote_signal_impl>("value");
+    auto value = std::make_shared<remote_signal_impl>("value", features);
     value->on_table_sought.connect([time](const std::string&) { return time; });
     value->handle_metadata("subscribe", nlohmann::json::object());
 

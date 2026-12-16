@@ -2,6 +2,7 @@
 #include <cstdint>
 #include <cstring>
 #include <string>
+#include <utility>
 
 #include <boost/endian/conversion.hpp>
 #include <boost/multiprecision/cpp_int.hpp>
@@ -19,8 +20,10 @@
 #include <ws-streaming/detail/streaming_protocol.hpp>
 
 wss::detail::remote_signal_impl::remote_signal_impl(
-        const std::string& id)
+        const std::string& id,
+        std::shared_ptr<const peer_features> peer_features)
     : remote_signal(id)
+    , _peer_features(std::move(peer_features))
 {
 }
 
@@ -42,8 +45,7 @@ void wss::detail::remote_signal_impl::unsubscribe()
 
 void wss::detail::remote_signal_impl::handle_data(
     const void *data,
-    std::size_t size,
-    constant_layout constants)
+    std::size_t size)
 {
     if (!_is_subscribed)
         return;
@@ -86,7 +88,7 @@ void wss::detail::remote_signal_impl::handle_data(
     else if (_metadata.rule() == rule_types::constant_rule)
     {
         // no peer tells how many samples a value holds for, so each value goes out with a sample count of 0
-        if (constants == constant_layout::unindexed)
+        if (_peer_features->constants_layout == constant_layout::unindexed)
             handle_unindexed_constants(data, size);
         else
             handle_indexed_constants(data, size);

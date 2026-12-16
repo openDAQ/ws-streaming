@@ -9,7 +9,8 @@
 std::pair<bool, wss::detail::remote_signal_container::remote_signal_entry&>
 wss::detail::remote_signal_container::add_remote_signal(
     const std::string& id,
-    bool hidden)
+    bool hidden,
+    const std::shared_ptr<const peer_features>& peer_features)
 {
     std::scoped_lock lock(_mutex);
 
@@ -20,7 +21,7 @@ wss::detail::remote_signal_container::add_remote_signal(
     auto [jt, emplaced] = _signals_by_id.emplace(
         std::piecewise_construct,
         std::make_tuple(id),
-        std::make_tuple(id, hidden));
+        std::make_tuple(id, hidden, peer_features));
     return std::make_pair(true, std::ref(jt->second));
 }
 
