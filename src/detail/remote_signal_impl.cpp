@@ -1,5 +1,8 @@
 #include <cstddef>
+#include <cstdint>
+#include <cstring>
 #include <string>
+#include <utility>
 
 #include <boost/endian/conversion.hpp>
 #include <boost/multiprecision/cpp_int.hpp>
@@ -17,8 +20,10 @@
 #include <ws-streaming/detail/streaming_protocol.hpp>
 
 wss::detail::remote_signal_impl::remote_signal_impl(
-        const std::string& id)
+        const std::string& id,
+        std::shared_ptr<const peer_features> peer_features)
     : remote_signal(id)
+    , _peer_features(std::move(peer_features))
 {
 }
 
@@ -80,6 +85,17 @@ void wss::detail::remote_signal_impl::handle_data(
             domain_table->drive_to(_value_index);
     }
 
+    else if (_metadata.rule() == rule_types::constant_rule)
+    {
+        // no peer tells how many samples a value holds for, so each value goes out with a sample count of 0
+        if (_peer_features->constants_layout == constant_layout::unindexed)
+            handle_unindexed_constants(data, size);
+        else
+            handle_indexed_constants(data, size);
+
+        return;
+    }
+
     else
     {
         if (size >= _sample_size)
@@ -97,6 +113,68 @@ void wss::detail::remote_signal_impl::handle_data(
         sample_count,
         data,
         size);
+}
+
+// the specification: each entry is the 64-bit value index from which the value holds, followed by the value.
+// Example: the domain is linear with start 5000 at index 100 and delta 10.
+// The payload [uint64 104][int32 7][uint64 110][int32 3] gives 7 at 5040 and 3 at 5100.
+void wss::detail::remote_signal_impl::handle_indexed_constants(
+    const void *data,
+    std::size_t size)
+{
+    const auto *entry = static_cast<const std::uint8_t *>(data);
+    const auto entry_size = sizeof(std::uint64_t) + _sample_size;
+    auto domain_table = _domain_table.lock();
+
+    for (; _sample_size && size >= entry_size; entry += entry_size, size -= entry_size)
+    {
+        std::uint64_t index;
+        std::memcpy(&index, entry, sizeof(index));
+        index = boost::endian::little_to_native(index);
+
+        on_data_received(
+            domain_table ? domain_table->value_at(static_cast<std::int64_t>(index)) : 0,
+            0,
+            entry + sizeof(index),
+            _sample_size);
+    }
+}
+
+// API version 2.0.x, against the specification: the raw data of an openDAQ constant packet,
+// [value][uint32 position][value][uint32 position][value]..., where each position is the sample
+// offset of a change from the start of the packet. The packet start is not sent, so it is taken
+// to be the index the domain table has been driven to.
+// Example: the domain is linear with start 5000 at index 100 and delta 10, and the value signals
+// on it have driven it to index 120. The payload [int32 7][uint32 5][int32 3] gives 7 at
+// 5000 + 20 * 10 = 5200 and 3 at 5000 + 25 * 10 = 5250.
+void wss::detail::remote_signal_impl::handle_unindexed_constants(
+    const void *data,
+    std::size_t size)
+{
+    const auto *entry = static_cast<const std::uint8_t *>(data);
+    auto domain_table = _domain_table.lock();
+    const auto start = domain_table ? domain_table->driven_index() : 0;
+    std::uint32_t position = 0;
+
+    while (_sample_size && size >= _sample_size)
+    {
+        on_data_received(
+            domain_table ? domain_table->value_at(start + position) : 0,
+            0,
+            entry,
+            _sample_size);
+
+        entry += _sample_size;
+        size -= _sample_size;
+
+        if (size < sizeof(position) + _sample_size)
+            break;
+
+        std::memcpy(&position, entry, sizeof(position));
+        position = boost::endian::little_to_native(position);
+        entry += sizeof(position);
+        size -= sizeof(position);
+    }
 }
 
 void wss::detail::remote_signal_impl::handle_metadata(
@@ -191,7 +269,8 @@ void wss::detail::remote_signal_impl::handle_signal(
     }
 
     _is_explicit = _metadata.rule() == rule_types::explicit_rule;
-    _value_index = _metadata.value_index().value_or(_value_index);
+    // a description without valueIndex starts the signal at the beginning of its table (specification, "Signal Description")
+    _value_index = _metadata.value_index().value_or(0);
 
     auto table_id = _metadata.table_id();
 

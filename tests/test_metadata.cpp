@@ -5,6 +5,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <ws-streaming/data_types.hpp>
 #include <ws-streaming/metadata.hpp>
 #include <ws-streaming/unit.hpp>
 
@@ -155,4 +156,13 @@ TEST(MetadataTest, OriginFromAbsoluteReferenceWhenOriginIsEmpty)
 TEST(MetadataTest, OriginEmptyAbsoluteReference)
 {
     EXPECT_EQ(parse(R"({ "definition": { "rule": "linear", "absoluteReference": "" } })").origin(), "");
+}
+
+// The status signal of an HBK T100 is a bit field of 64-bit values
+TEST(MetadataTest, BitFieldHasTheDataTypeAndSampleSizeOfItsIntegerType)
+{
+    auto metadata = parse(R"({ "definition": { "dataType": "bitField", "bitField": { "dataType": "uint64" } } })");
+
+    EXPECT_EQ(metadata.data_type(), wss::data_types::uint64_t);
+    EXPECT_EQ(metadata.sample_size(), 8u);
 }

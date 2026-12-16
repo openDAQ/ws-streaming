@@ -57,7 +57,13 @@ std::string wss::metadata::data_type() const
             && _json["definition"].is_object()
             && _json["definition"].contains("dataType")
             && _json["definition"]["dataType"].is_string())
+    {
+        // a bit field is streamed as the integer type that it names
+        if (_json["definition"]["dataType"] == "bitField")
+            return detail::json_ptr<std::string>(_json, "/definition/bitField/dataType", data_types::unknown_t);
+
         return _json["definition"]["dataType"];
+    }
 
     return data_types::unknown_t;
 }
