@@ -27,7 +27,12 @@ void wss::detail::in_band_command_interface_client::async_request(
 {
     unsigned id = _next_id++;
 
-    _peer->send_metadata(
+    _requests.emplace(id, std::move(handler));
+
+    // Sent last: a write that fails at once closes the peer, and the connection then cancels the requests and destroys
+    // this client before send_metadata() returns. So nothing of this client is touched after it, and the peer is held here.
+    const auto peer = _peer;
+    peer->send_metadata(
         0,
         "request",
         {
@@ -36,8 +41,6 @@ void wss::detail::in_band_command_interface_client::async_request(
             { "method", method },
             { "params", params },
         });
-
-    _requests.emplace(id, std::move(handler));
 }
 
 void wss::detail::in_band_command_interface_client::cancel()
