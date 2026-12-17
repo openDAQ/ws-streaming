@@ -37,6 +37,16 @@ void wss::local_signal::publish_data(
     on_data_published(domain_value, sample_count, data, size);
 }
 
+void wss::local_signal::publish_constant_data(
+    std::int64_t domain_value,
+    const void *value,
+    std::size_t size)
+    noexcept
+{
+    // an endpoint tells a constant-rule signal by its rule, and takes the data as one value that holds from the domain value
+    on_data_published(domain_value, 0, value, size);
+}
+
 const std::string& wss::local_signal::id() const noexcept
 {
     return _id;

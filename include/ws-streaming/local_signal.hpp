@@ -100,6 +100,27 @@ namespace wss
                 noexcept;
 
             /**
+             * Publishes a value of a constant-rule signal. The value holds from the specified
+             * domain value until the next published value. If this signal is registered with an
+             * endpoint, and a remote streaming peer is subscribed to the signal, the value is
+             * transmitted to that peer as the specification lays out constant-rule data: the
+             * value index of the domain value in the signal's linear-rule table, followed by the
+             * value. A value equal to the last one transmitted to a peer is not transmitted
+             * again; after a peer subscribes, the first published value is.
+             *
+             * @param domain_value The domain value from which the value holds. It is converted
+             *     to a value index with the linear rule of the table's domain signal.
+             * @param value A pointer to one sample of the signal's data type. The pointed-to
+             *     memory does not need to remain valid after this function returns.
+             * @param size The number of bytes pointed to by @p value.
+             */
+            void publish_constant_data(
+                std::int64_t domain_value,
+                const void *value,
+                std::size_t size)
+                noexcept;
+
+            /**
              * Gets the signal's global identifier.
              *
              * @return The signal's global identifier.

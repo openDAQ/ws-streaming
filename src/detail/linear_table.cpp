@@ -48,6 +48,20 @@ std::int64_t wss::detail::linear_table::value_at(std::int64_t index) const noexc
     return _value + _delta * (index - _index);
 }
 
+std::int64_t wss::detail::linear_table::index_of(std::int64_t value) const noexcept
+{
+    if (!_delta)
+        return _index;
+
+    // rounded towards the lower index, also for a value before the table's index
+    auto offset = value - _value;
+    auto steps = offset / _delta;
+    if ((offset % _delta != 0) && ((offset < 0) != (_delta < 0)))
+        --steps;
+
+    return _index + steps;
+}
+
 void wss::detail::linear_table::set(std::int64_t index, std::int64_t value) noexcept
 {
     _index = index;

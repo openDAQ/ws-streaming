@@ -295,6 +295,13 @@ namespace wss
                 const void *data,
                 std::size_t size);
 
+            void publish_constant_value(
+                detail::registered_local_signal& entry,
+                const detail::linear_table *domain_table,
+                std::int64_t domain_value,
+                const void *value,
+                std::size_t size);
+
             void on_signal_subscribe_requested(const std::string& signal_id);
             void on_signal_unsubscribe_requested(const std::string& signal_id);
             std::shared_ptr<detail::remote_signal_impl> on_table_sought(const std::string& table_id);

@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <vector>
 
 #include <boost/signals2/connection.hpp>
 
@@ -30,5 +31,7 @@ namespace wss::detail
         unsigned                                domain_signo;
         std::weak_ptr<detail::linear_table>     domain_table;
         bool                                    is_explicit                 = false;
+        bool                                    is_constant                 = false;
+        std::optional<std::vector<std::uint8_t>> last_constant_value;        // the constant-rule value last sent to the peer
     };
 }

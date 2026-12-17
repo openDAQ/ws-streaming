@@ -22,6 +22,12 @@ namespace wss::detail
 
             std::int64_t value_at(std::int64_t index) const noexcept;
 
+            /**
+             * Gets the index at which the table reaches the specified value, the inverse of value_at().
+             * A value between two indexes gives the lower one. A table with a delta of 0 gives its index.
+             */
+            std::int64_t index_of(std::int64_t value) const noexcept;
+
             void set(std::int64_t index, std::int64_t value) noexcept;
 
             void drive_to(std::int64_t index) noexcept;

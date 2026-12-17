@@ -2,10 +2,12 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <functional>
 #include <map>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include <boost/asio/dispatch.hpp>
 #include <boost/asio/ip/tcp.hpp>
@@ -221,7 +223,7 @@ void wss::connection::do_hello()
         0,
         "apiVersion",
         {
-            { "version", "2.0.0" }
+            { "version", "2.1.0" }
         });
 
     _peer->send_metadata(
@@ -330,6 +332,7 @@ void wss::connection::refresh_local_signal_bindings(
     auto rule = entry.signal.metadata().rule();
 
     entry.is_explicit = rule == rule_types::explicit_rule;
+    entry.is_constant = rule == rule_types::constant_rule;
 
     if (rule == rule_types::linear_rule)
     {
@@ -376,6 +379,9 @@ void wss::connection::on_local_signal_data_published(
 {
     auto domain_table = entry->domain_table.lock();
 
+    if (entry->is_constant)
+        return publish_constant_value(*entry, domain_table.get(), domain_value, data, size);
+
     if (domain_table)
     {
         std::int64_t index
@@ -405,6 +411,36 @@ void wss::connection::on_local_signal_data_published(
 
     if (entry->is_explicit && domain_table)
         domain_table->drive_to(entry->value_index);
+}
+
+// The specification's layout of constant-rule data: the value index from which the value holds, then the value. Only a
+// changed value is sent. The table is not changed: the value index is taken from where the value signals have set it.
+void wss::connection::publish_constant_value(
+    detail::registered_local_signal& entry,
+    const detail::linear_table *domain_table,
+    std::int64_t domain_value,
+    const void *value,
+    std::size_t size)
+{
+    const auto *bytes = static_cast<const std::uint8_t *>(value);
+    if (entry.last_constant_value
+            && entry.last_constant_value->size() == size
+            && std::equal(bytes, bytes + size, entry.last_constant_value->begin()))
+        return;
+
+    entry.last_constant_value.emplace(bytes, bytes + size);
+
+    // @todo a table without a linear rule (explicit-rule time signal) has no index for a domain value yet
+    const std::uint64_t index = boost::endian::native_to_little(
+        static_cast<std::uint64_t>(domain_table ? domain_table->index_of(domain_value) : 0));
+
+    std::vector<std::uint8_t> payload(sizeof(index) + size);
+    std::memcpy(payload.data(), &index, sizeof(index));
+    std::memcpy(payload.data() + sizeof(index), value, size);
+
+    _peer->send_data(
+        entry.signo,
+        boost::asio::const_buffer{payload.data(), payload.size()});
 }
 
 void wss::connection::on_signal_subscribe_requested(
@@ -735,6 +771,9 @@ bool wss::connection::subscribe(
         return false;
 
     signal->holder = signal->signal.increment_subscribe_count();
+
+    // a new subscriber gets the next constant-rule value even if it is the one sent before
+    signal->last_constant_value.reset();
 
     if (is_explicit)
     {
